@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1.14
 ARG PYTHON_BUILD_IMAGE=dhi.io/python:3.14-debian13-dev
 ARG PYTHON_RUNTIME_IMAGE=dhi.io/python:3.14-debian13
 
@@ -24,7 +25,7 @@ WORKDIR /srv
 
 COPY --from=builder /opt/venv /opt/venv
 COPY config ./config
-COPY db ./db
+COPY --chown=0:65532 --chmod=u=rwX,g=rX,o= db ./db
 COPY scripts ./scripts
 USER 65532:65532
 
