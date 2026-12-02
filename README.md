@@ -5,8 +5,8 @@ vulnerability records. It pulls findings from the Tenable One Inventory API
 (Exposure Management), enriches them with business context from asset tags, applies a
 configurable risk formula, reconciles each finding against previously stored state, and
 produces CSV reports. Optional Jira delivery creates and maintains tickets in each
-team's configured Jira instance and project. CVE descriptions come from the NIST NVD because Tenable
-leaves them empty for Cloud Security findings.
+team's configured Jira instance and project. Descriptions and detection evidence come
+from Tenable Inventory when available. NIST NVD provides fallback CVE descriptions.
 
 There is no web server or UI. Work runs through **Celery workers with Redis as the
 broker and Celery Beat for scheduling** (pipeline, Jira delivery, NVD backfill and housekeeping), all
@@ -84,6 +84,13 @@ The variables you need:
 | `CONFIG_DIR` | no | Where the YAML config lives (defaults to `config`). |
 | `LOG_LEVEL` | no | `INFO` by default. |
 
+Use `postgresql+psycopg2://` as the `DATABASE_URL` prefix to select the driver
+installed by this project. SQLAlchemy 2.1 uses a different driver for plain
+`postgresql://` URLs. If migration fails with `No module named 'psycopg'`, change
+the prefix in your `.env` while keeping the credentials, host, port and database
+name, then rerun `make db-migrate`. An exported `DATABASE_URL` takes precedence over
+`.env`; update it too, or unset it to use the file.
+
 Operational behaviour lives in `config/*.yaml` and can be changed without touching code:
 
 | File | Controls |
@@ -137,6 +144,35 @@ STALE findings) runs on `maintenance_cron`. Jira delivery ticks every
 `jira_interval_seconds` and reads fresh Jira/team configuration each time.
 A Redis lock ensures a beat tick never
 starts a second pipeline run while one is already active.
+
+The application image uses a multi-stage Docker Hardened Images build:
+`dhi.io/python:3.14-debian13-dev` installs the application and production dependencies,
+then `dhi.io/python:3.14-debian13` runs them as UID/GID `65532`. The builder installs
+the existing setuptools project into `/opt/venv`; pip and build tooling are not
+copied into that environment. Poetry is not required.
+
+Authenticate to the DHI registry before building, including in CI:
+
+```bash
+docker login dhi.io
+docker compose build
+```
+
+The runtime has no shell. Worker, Beat and migration commands execute Python modules
+directly. The migration service uses `/srv/db` as its working directory; worker and
+Beat use `/srv`, including the existing read-only configuration mount. Beat writes
+its scheduler state under `/tmp`. Use direct Python commands for diagnostics instead
+of `docker compose exec worker sh`:
+
+```bash
+docker compose run --rm --no-deps worker python -c 'import os, sys; print(sys.version); print("uid", os.getuid())'
+docker compose run --rm --no-deps worker python scripts/jira.py validate
+docker compose run --rm --no-deps migrate python -m alembic heads
+```
+
+`PYTHON_BUILD_IMAGE` and `PYTHON_RUNTIME_IMAGE` build arguments can select estate
+mirrors or approved digests. Use a matching Python version and OS family for both
+stages so the copied virtual environment remains compatible.
 
 ```bash
 make stack-up        # build the image and start postgres, redis, migrate, worker, beat
@@ -650,6 +686,66 @@ operator confirms in Jira that no ticket was created, `retry` also accepts
 `--clear-uncertain-create`. That flag permits a fresh CREATE and can cause a duplicate
 if used before the earlier outcome is resolved. Ordinary retries retain the marker.
 
+### WAS descriptions, remediation and evidence
+
+The pipeline requests `finding_description`, `finding_solution` and
+`detection_output` from Tenable Inventory. It stores the description as
+`findings.source_description`, remediation as `findings.solution`, and evidence as
+`findings.detection_output`. These fields also work for other sources when Inventory
+returns them. Missing or blank descriptions and evidence preserve previously stored
+values on subsequent runs.
+
+The findings CSV uses the Tenable description when present, with NVD as a fallback,
+and includes a separate `detection_output` column. Jira descriptions include the
+same description and remediation, followed by the complete detection evidence.
+The middleware does not truncate evidence. Jira's own field limits still apply;
+oversized payloads can fail delivery and appear in the Jira sync report. Automatic
+overflow attachments are not implemented. Evidence can contain target URLs or
+other scan details, so account for that when sharing exports or tickets.
+
+Changes to description, remediation or evidence queue an update for an existing
+linked OPEN finding even if its risk and SLA have not changed. Exclusion rules still
+pause Jira automation. Failed Jira deliveries still require an explicit retry after
+their error has been corrected.
+
+Before using this version, stop running workers and migrate the database through
+`010`. If you maintain a separate configuration, add `finding_description` and
+`detection_output` to `tenable.extra_properties` in `config/tenable.yaml`.
+
+```bash
+make db-migrate
+# Use a tag that exists on the assets you want to refresh.
+.venv/bin/python scripts/run_local.py --tag YOUR_TENABLE_TAG --start-fresh
+.venv/bin/python scripts/generate_report.py --report findings --source WAS --out was-findings.csv
+.venv/bin/python scripts/jira.py preview --limit 10
+```
+
+To test one WAS ticket, preview stored WAS findings and choose a row with
+`action: CREATE`. Check its proposed description for the expected source details.
+Use the middleware `finding_id` from that row, not the Tenable finding ID:
+
+```bash
+.venv/bin/python scripts/jira.py preview --source WAS --limit 5
+.venv/bin/python scripts/jira.py preview --finding-id YOUR_FINDING_UUID
+# Use retry only if this finding is failed or its next attempt is deferred.
+.venv/bin/python scripts/jira.py retry --finding-id YOUR_FINDING_UUID
+.venv/bin/python scripts/jira.py sync --finding-id YOUR_FINDING_UUID
+```
+
+The targeted sync examines only that finding. It still applies the global delivery
+switch, exclusions, team/rollout policy, creation budgets and retry timing. It does
+not restrict separate scheduled batches; stop scheduled delivery while running an
+isolated pilot if other tickets must not be created.
+
+Restart workers with the updated code and configuration after migration. A fresh
+ingestion run populates these fields for existing findings; the migration itself
+does not fetch data. Jira delivery applies the usual routing, rollout and retry
+rules.
+
+This enrichment uses Inventory's existing finding identity. It does not link native
+WAS vulnerability UUIDs to Inventory IDs or fetch additional native WAS details.
+It also does not generate a separate impact narrative when Tenable supplies none.
+
 ### CVE enrichment (NVD)
 
 CVE descriptions are fetched separately from the pipeline so a slow NVD backfill never
@@ -744,7 +840,7 @@ src/
   exclusions/   Shared policy matching, pause/resume state and audit history
   pipeline.py   Orchestrator
 tests/          Unit tests and fixtures
-Dockerfile      Worker/beat image (python:3.12-slim, non-root)
+Dockerfile      Multi-stage DHI Python 3.14 image for worker, Beat and migrations
 docker-compose.yaml  postgres + redis + migrate + worker + beat
 ```
 

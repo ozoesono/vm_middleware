@@ -1,19 +1,33 @@
-FROM python:3.12-slim
+ARG PYTHON_BUILD_IMAGE=dhi.io/python:3.14-debian13-dev
+ARG PYTHON_RUNTIME_IMAGE=dhi.io/python:3.14-debian13
 
-ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1
+FROM ${PYTHON_BUILD_IMAGE} AS builder
 
-WORKDIR /srv
-
-RUN adduser --disabled-password --gecos "" appuser
+USER 0
+WORKDIR /build
 
 COPY pyproject.toml README.md ./
 COPY src ./src
+
+# Install the application and production dependencies using the builder's pip.
+# The copied virtual environment contains no pip or build toolchain.
+RUN python -m venv --without-pip /opt/venv \
+    && python -m pip --python /opt/venv/bin/python install --no-cache-dir .
+
+FROM ${PYTHON_RUNTIME_IMAGE} AS runtime
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PATH="/opt/venv/bin:$PATH"
+
+WORKDIR /srv
+
+COPY --from=builder /opt/venv /opt/venv
 COPY config ./config
 COPY db ./db
 COPY scripts ./scripts
-RUN pip install --no-cache-dir .
+USER 65532:65532
 
-USER appuser
-
-CMD ["celery", "-A", "src.celery_app:celery_app", "worker", "--loglevel=info"]
+# Permit Compose to select worker, Beat or Alembic without a shell wrapper.
+ENTRYPOINT []
+CMD ["python", "-m", "celery", "-A", "src.celery_app:celery_app", "worker", "--loglevel=info"]

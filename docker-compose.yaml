@@ -33,14 +33,15 @@ services:
   migrate:
     build: .
     container_name: vm-middleware-migrate
-    command: ["sh", "-c", "cd db && alembic upgrade head"]
+    working_dir: /srv/db
+    command: ["python", "-m", "alembic", "upgrade", "head"]
     env_file:
       - path: .env
         required: false
     environment: &app-env
       # Inside the network the DB is `postgres:5432`; the host keeps using
       # localhost:5435 via .env for the CLI scripts.
-      DATABASE_URL: postgresql://${POSTGRES_USER:-vm_user}:${POSTGRES_PASSWORD:-vm_local_pass}@postgres:5432/${POSTGRES_DB:-vm_middleware}
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-vm_user}:${POSTGRES_PASSWORD:-vm_local_pass}@postgres:5432/${POSTGRES_DB:-vm_middleware}
       REDIS_URL: redis://redis:6379/0
       CONFIG_DIR: config
     depends_on:
@@ -68,6 +69,8 @@ services:
     container_name: vm-middleware-beat
     restart: unless-stopped
     command:
+      - python
+      - -m
       - celery
       - -A
       - src.celery_app:celery_app
