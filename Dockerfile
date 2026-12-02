@@ -26,7 +26,7 @@ WORKDIR /srv
 COPY --from=builder /opt/venv /opt/venv
 COPY config ./config
 COPY --chown=0:65532 --chmod=u=rwX,g=rX,o= db ./db
-COPY scripts ./scripts
+COPY --chown=0:65532 --chmod=u=rwX,g=rX,o= scripts ./scripts
 USER 65532:65532
 
 # Permit Compose to select worker, Beat or Alembic without a shell wrapper.
