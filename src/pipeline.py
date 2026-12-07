@@ -375,6 +375,7 @@ def _run_streaming_by_tagged_assets(session, config, run_id: uuid.UUID) -> bool:
         for batch_idx in range(start_batch, total_batches):
             batch = asset_ids[batch_idx * batch_size:(batch_idx + 1) * batch_size]
 
+            fetched_before_batch = run.findings_fetched or 0
             batch_saved = 0
             batch_fetched = 0
             batch_skipped = 0
@@ -410,6 +411,21 @@ def _run_streaming_by_tagged_assets(session, config, run_id: uuid.UUID) -> bool:
                 if page_failed:
                     batch_failed = True
 
+                logger.info(
+                    "batch_page_progress",
+                    run_id=str(run_id),
+                    batch_number=batch_idx + 1,
+                    total_batches=total_batches,
+                    offset=offset,
+                    batch_fetched=batch_fetched,
+                    batch_expected=batch_total,
+                    batch_fetch_pct=(
+                        round(100 * min(batch_fetched, batch_total) / batch_total, 1)
+                        if batch_total else None
+                    ),
+                    fetched_total=fetched_before_batch + batch_fetched,
+                    page_failed=page_failed,
+                )
                 offset += page_size
                 if offset >= (batch_total or 0) or len(page.findings) == 0:
                     break

@@ -5,7 +5,9 @@ from unittest.mock import patch
 
 import pytest
 
+from src import pipeline
 from src.common.config import AppConfig, AppSettings, TenableConfig
+from src.common.models import PipelineRun
 from src.ingestion.tenable_client import TenableClient, TenableFindingsPage
 
 
@@ -17,6 +19,28 @@ def _make_finding(fid: str) -> dict:
         "state": "ACTIVE",
         "extra_properties": {"asset_name": f"asset-{fid}"},
     }
+
+
+def test_tagged_progress_reports_each_page_in_a_resumed_batch(db_session, app_config, run_id):
+    # The first 500 assets are checkpointed. The last asset needs two finding pages.
+    run = PipelineRun(id=run_id, asset_ids_for_run=[str(i) for i in range(501)],
+                      last_batch_idx=1, findings_fetched=12)
+    db_session.add(run)
+    db_session.commit()
+    app_config.tenable.page_size = 2
+    pages = [
+        TenableFindingsPage([_make_finding("a"), _make_finding("b")], 3, 0, 2),
+        TenableFindingsPage([_make_finding("c")], 3, 2, 2),
+    ]
+    with patch.object(TenableClient, "fetch_asset_page", side_effect=pages), \
+         patch.object(pipeline, "logger") as logger:
+        assert pipeline._run_streaming_by_tagged_assets(db_session, app_config, run_id)
+
+    progress = [c.kwargs for c in logger.info.call_args_list if c.args == ("batch_page_progress",)]
+    assert [(p["offset"], p["batch_fetched"], p["batch_fetch_pct"], p["fetched_total"])
+            for p in progress] == [(0, 2, 66.7, 14), (2, 3, 100.0, 15)]
+    assert all(p["batch_number"] == p["total_batches"] == 2 for p in progress)
+    assert all(p["batch_expected"] == 3 and p["run_id"] == str(run_id) for p in progress)
 
 
 class TestIterPages:
