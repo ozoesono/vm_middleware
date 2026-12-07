@@ -19,6 +19,8 @@ Working query format (verified):
 
 from __future__ import annotations
 
+import json
+
 import httpx
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
@@ -38,7 +40,7 @@ class _RateLimit(Exception):
 
 def _build_advanced_query(tag_names: list[str]) -> str:
     """Build an advanced query string for one or more tag names (OR logic)."""
-    parts = [f'Assets HAS tag_names = "{t}"' for t in tag_names]
+    parts = [f"Assets HAS tag_names = {json.dumps(tag, ensure_ascii=False)}" for tag in tag_names]
     if len(parts) == 1:
         return parts[0]
     return " OR ".join(f"({p})" for p in parts)

@@ -7,7 +7,15 @@ import pytest
 import respx
 
 from src.common.config import TenableConfig
-from src.ingestion.tagged_assets import TaggedAssetsError, fetch_tagged_assets_with_tags
+from src.ingestion.tagged_assets import (
+    TaggedAssetsError,
+    _build_advanced_query,
+    fetch_tagged_assets_with_tags,
+)
+
+
+def test_tag_with_quotes_is_one_query_literal():
+    assert _build_advanced_query(['Service-"Payments"']) == r'Assets HAS tag_names = "Service-\"Payments\""'
 
 
 @pytest.mark.parametrize("has_assets", [False, True])

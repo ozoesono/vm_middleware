@@ -3,6 +3,8 @@
 from contextlib import contextmanager
 from types import SimpleNamespace
 
+import pytest
+
 import src.tasks as tasks
 
 
@@ -50,6 +52,30 @@ def _fake_run(**overrides):
 
 
 class TestRunPipelineTask:
+    def test_tag_override_applies_only_to_the_requested_run(self, monkeypatch):
+        monkeypatch.setattr(tasks, "_redis_client", lambda: _FakeRedis(_FakeLock(acquired=True)))
+        configured_tags = tasks.AppConfig().tenable.tag_filter
+        calls = []
+
+        def capture(config, start_fresh, trigger):
+            calls.append((config.tenable.tag_filter, start_fresh))
+            return _fake_run()
+
+        monkeypatch.setattr(tasks, "run_pipeline", capture)
+        tasks.run_pipeline_task(start_fresh=True, tag="Owner-Team-Platform")
+        tasks.run_pipeline_task(tag=["Service-GSCIP", "Service-Altana"])
+        tasks.run_pipeline_task()
+        assert calls == [
+            (["Owner-Team-Platform"], True),
+            (["Service-GSCIP", "Service-Altana"], False),
+            (configured_tags, False),
+        ]
+
+    @pytest.mark.parametrize("tag", [" ", [], ["Service-GSCIP", ""], 27])
+    def test_invalid_tag_fails_before_acquiring_lock(self, tag):
+        with pytest.raises(ValueError, match="tag"):
+            tasks.run_pipeline_task(tag=tag)
+
     def test_runs_pipeline_under_lock_as_scheduled(self, monkeypatch):
         lock = _FakeLock(acquired=True)
         fake_redis = _FakeRedis(lock)

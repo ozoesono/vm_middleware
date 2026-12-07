@@ -40,6 +40,15 @@ A tagged run logs `batch_committed` as it saves findings. Without a tag filter,
 look for `page_committed`. The run summary shows the final status and how many
 findings came in. A clean run ends with `Status: SUCCESS`. Press `Ctrl+C` to leave the logs.
 
+To start a fresh run for one team, pass its exact Tenable asset tag.
+
+```bash
+docker compose exec worker python -m celery -A src.celery_app:celery_app call src.tasks.run_pipeline_task --kwargs '{"tag":"Owner-Team-Platform","start_fresh":true}'
+```
+
+The tag overrides the configured filter for this run only. To include assets
+matching any of several tags, pass a list such as `"tag":["Service-GSCIP","Service-Altana"]`.
+
 If Tenable returns `401`, check the key pair in this checkout's `.env`. After changing
 the keys, run `docker compose up -d --no-deps --force-recreate worker`. The pipeline
 resumes an incomplete run if the tags and exclusion policy still match. If its

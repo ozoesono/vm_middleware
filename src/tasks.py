@@ -52,7 +52,7 @@ def _redis_client() -> redis.Redis:
 
 
 @celery_app.task(name="src.tasks.run_pipeline_task")
-def run_pipeline_task(start_fresh: bool = False) -> dict:
+def run_pipeline_task(start_fresh: bool = False, tag: str | list[str] | None = None) -> dict:
     """Run the ingestion/scoring pipeline under a non-blocking Redis lock.
 
     If another run is already active this tick skips instead of competing —
@@ -60,6 +60,13 @@ def run_pipeline_task(start_fresh: bool = False) -> dict:
     picks up again.
     """
     config = AppConfig()
+    if tag is not None:
+        tags = [tag] if isinstance(tag, str) else tag
+        if not isinstance(tags, list) or not tags:
+            raise ValueError("tag must be a tag name or a non-empty list of tag names")
+        if any(not isinstance(name, str) or not name.strip() for name in tags):
+            raise ValueError("each tag must be a non-empty string")
+        config.tenable.tag_filter = [name.strip() for name in tags]
     setup_logging(config.settings.log_level)
 
     lock = _redis_client().lock(
