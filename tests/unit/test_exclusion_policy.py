@@ -1,3 +1,4 @@
+import os
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -134,6 +135,36 @@ def test_expiry_is_absolute_utc_and_end_is_exclusive(db_session):
 def test_invalid_rules_fail_validation(bad):
     with pytest.raises(ValidationError):
         policy_for(**bad)
+
+
+def test_optional_exclusions_without_main_file(tmp_path):
+    import yaml
+
+    assert load_policy(str(tmp_path)).rules == []
+    directory = tmp_path / "exclusions.d"
+    directory.mkdir()
+    (directory / "team.yaml").write_text(yaml.safe_dump({"rules": [rule(owner="tvm")]}))
+    loaded = load_policy(str(tmp_path), legacy_patterns=[":build-"])
+    assert loaded.rules[0].owner == "tvm"
+    assert len(loaded.rules) == 2
+
+
+@pytest.mark.parametrize("denied", ["root", "exclusions.yaml", "exclusions.d"])
+def test_inaccessible_exclusions_report_permission_error(tmp_path, denied):
+    path = tmp_path if denied == "root" else tmp_path / denied
+    if denied == "exclusions.yaml":
+        path.write_text("exclusions: {}")
+    elif denied == "exclusions.d":
+        path.mkdir()
+    mode = path.stat().st_mode
+    path.chmod(0)
+    try:
+        if os.access(path, os.R_OK):
+            pytest.skip("this user bypasses the filesystem permission check")
+        with pytest.raises(PermissionError):
+            load_policy(str(tmp_path))
+    finally:
+        path.chmod(mode)
 
 
 def test_duplicates_are_rejected_across_files(tmp_path):

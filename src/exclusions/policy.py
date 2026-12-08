@@ -331,7 +331,12 @@ class ExclusionPolicy(Strict):
 def load_policy(config_dir, legacy_patterns=(), container_patterns=None):
     root = Path(config_dir)
     path = root / "exclusions.yaml"
-    data = yaml.load(path.read_text(), Loader=UniqueKeyLoader) if path.exists() else {}
+    try:
+        contents = path.read_text()
+    except FileNotFoundError:
+        data = {}
+    else:
+        data = yaml.load(contents, Loader=UniqueKeyLoader)
     if not isinstance(data, dict) or set(data) - {"exclusions"}:
         raise ValueError("exclusions.yaml must contain only an exclusions mapping")
     if not isinstance(data.get("exclusions", {}), dict):
@@ -341,7 +346,11 @@ def load_policy(config_dir, legacy_patterns=(), container_patterns=None):
     if not isinstance(declared_rules, list):
         raise ValueError("rules must be a list")
     rules = list(declared_rules)
-    for path in sorted((root / "exclusions.d").glob("*")):
+    try:
+        rule_files = sorted((root / "exclusions.d").iterdir())
+    except FileNotFoundError:
+        rule_files = []
+    for path in rule_files:
         if path.suffix not in (".yaml", ".yml"):
             continue
         document = yaml.load(path.read_text(), Loader=UniqueKeyLoader)

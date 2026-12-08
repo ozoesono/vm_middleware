@@ -24,7 +24,7 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /srv
 
 COPY --from=builder /opt/venv /opt/venv
-COPY config ./config
+COPY --chown=0:65532 --chmod=u=rwX,g=rX,o= config ./config
 COPY --chown=0:65532 --chmod=u=rwX,g=rX,o= db ./db
 COPY --chown=0:65532 --chmod=u=rwX,g=rX,o= scripts ./scripts
 USER 65532:65532
