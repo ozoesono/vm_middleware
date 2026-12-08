@@ -36,8 +36,9 @@ docker compose exec worker python -m celery -A src.celery_app:celery_app call sr
 docker compose logs -f worker
 ```
 
-A tagged run logs `batch_committed` as it saves findings. Without a tag filter,
-look for `page_committed`. The run summary shows the final status and how many
+Tagged runs and estate-wide runs with asset exclusions log `asset_prefilter_complete`
+before fetching findings, then `batch_committed` for each completed asset batch.
+Estate-wide runs without asset exclusions log `page_committed`. The run summary shows the final status and how many
 findings came in. A clean run ends with `Status: SUCCESS`. Press `Ctrl+C` to leave the logs.
 
 To start a fresh run for one team, pass its exact Tenable asset tag.
@@ -86,12 +87,24 @@ docker compose exec worker python scripts/generate_report.py --report findings -
 docker compose cp worker:/tmp/findings.csv ./findings.csv
 ```
 
-The default [exclusion rule](config/exclusions.yaml) filters new container findings
-before storage. For matching findings already in the database, the middleware
-keeps recording Tenable observations, omits them from active reports and pauses
-Jira updates. Use `--include-excluded` to include those stored records in a findings
-export. The [temporary exception example](config/exclusions.d/example.yaml) shows
-how to give a rule an owner and an expiry date.
+To check how many Service-LITE assets the worker would skip, preview the current
+Tenable inventory. This reads asset metadata without fetching findings or writing to PostgreSQL.
+
+```bash
+docker compose exec worker python /srv/scripts/exclusions.py preview-assets --tag 'Service-LITE'
+```
+
+The default [container exclusion](config/exclusions.yaml) removes matching asset IDs before
+the worker requests findings. This includes `GENERAL` assets whose Cloud Resource Type
+identifies a container image. The preview shows how many such assets it identified and
+how many general assets lacked a resource type. A missing type alone leaves the asset
+eligible.
+
+The same selection runs across the inventory for an untagged run with active asset-only
+rules. Previously stored findings on a skipped asset keep their last observed state.
+Use `--include-excluded` to see them in a findings export. Rules that rely on finding
+details or enriched ownership still run later. An interrupted run with an older,
+unfiltered checkpoint starts fresh when asset exclusions are active.
 
 ## Development
 

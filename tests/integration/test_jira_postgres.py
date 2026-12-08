@@ -54,11 +54,34 @@ def test_migration_upgrade_downgrade_preserves_existing_findings(migrated_engine
         run = seed_run(session)
         finding = seed_finding(session, run)
     assert "jira_binding" in {c["name"] for c in inspect(engine).get_columns("findings")}
+    assert "cloud_resource_type" in {c["name"] for c in inspect(engine).get_columns("findings_staging")}
+    assert "ix_findings_tenable_asset_id" in {i["name"] for i in inspect(engine).get_indexes("findings")}
     command.downgrade(cfg, "007")
     assert "jira_binding" not in {c["name"] for c in inspect(engine).get_columns("findings")}
     command.upgrade(cfg, "head")
     with Session(engine) as session:
         assert session.get(Finding, finding).title == "Patch vulnerable lib"
+
+
+def test_skipped_asset_metadata_persisted_without_finding_refresh(migrated_engine, monkeypatch):
+    from src import pipeline
+    from src.common.models import PipelineRun
+    from src.ingestion.tagged_assets import InventoryAsset
+
+    engine, _ = migrated_engine
+    config = config_for_teams()
+    assets = [InventoryAsset(str(i), "GENERAL", None, "CONTAINERIMAGE", []) for i in range(2)]
+    monkeypatch.setattr(pipeline, "select_inventory_assets", lambda *_: ([], assets, {}))
+    with Session(engine) as session:
+        previous = seed_run(session)
+        fid = seed_finding(session, previous, tenable_asset_id="1", asset_type="GENERAL")
+        run = PipelineRun(id=uuid.uuid4())
+        session.add(run)
+        session.flush()
+        assert pipeline._run_streaming_by_tagged_assets(session, config, run.id)
+        assert run.asset_ids_for_run["ids"] == [] and run.total_batches == 0
+        stored = session.get(Finding, fid)
+        assert stored.last_run_id == previous and stored.cloud_resource_type == "CONTAINERIMAGE"
 
 
 def test_advisory_lock_survives_commits_and_releases(migrated_engine):

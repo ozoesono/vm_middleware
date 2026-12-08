@@ -16,6 +16,7 @@ from src.common.db import get_session, init_db
 from src.common.models import ExclusionAudit, Finding, PipelineRun
 from src.exclusions.policy import utcnow
 from src.exclusions.service import refresh_exclusions
+from src.ingestion.tagged_assets import select_inventory_assets
 
 
 def preview(session, config, *, rule_id=None, limit=20):
@@ -87,6 +88,8 @@ def main():
     parser.add_argument("--config-dir")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("validate", help="validate configuration without a database connection")
+    assets = commands.add_parser("preview-assets", help="preview asset selection in Tenable without fetching findings")
+    assets.add_argument("--tag", action="append", help="exact Tenable tag (repeatable); defaults to configured scope")
     p = commands.add_parser("preview", help="read-only match counts and samples")
     p.add_argument("--rule", help="also test a rule's predicates even if it is disabled or expired")
     p.add_argument("--limit", type=int, default=20)
@@ -120,6 +123,9 @@ def main():
                     for r in config.exclusions.rules
                 ],
             }
+        elif args.command == "preview-assets":
+            tags = args.tag or config.tenable.tag_filter or []
+            _, _, result = select_inventory_assets(config, tags)
         else:
             init_db(settings.database_url)
             if args.command == "apply":

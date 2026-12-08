@@ -123,7 +123,8 @@ class TestAutoResume:
 
     def test_auto_resumes_matching_incomplete_run(self, db_session):
         from src.pipeline import _setup_or_resume_run
-        _make_run(db_session, "PARTIAL_FAILURE", tag_filter=["Portfolio-A"], last_offset=500)
+        _make_run(db_session, "PARTIAL_FAILURE", tag_filter=["Portfolio-A"], last_offset=500,
+                  asset_ids_for_run={"asset_filter_version": 1, "ids": ["a1"], "tags": {}})
 
         cfg = self._config(tag_filter=["Portfolio-A"])
         run_id, start_offset, is_resume = _setup_or_resume_run(

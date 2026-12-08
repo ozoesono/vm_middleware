@@ -30,7 +30,7 @@ class Finding(Base):
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     tenable_finding_id = Column(String(255), nullable=False, unique=True, index=True)
-    tenable_asset_id = Column(String(255), nullable=True)
+    tenable_asset_id = Column(String(255), nullable=True, index=True)
 
     title = Column(String(1000), nullable=False)
     cve_id = Column(String(100), nullable=True)
@@ -50,6 +50,7 @@ class Finding(Base):
 
     asset_name = Column(String(500), nullable=True)
     asset_type = Column(String(100), nullable=True)
+    cloud_resource_type = Column(Text, nullable=True)
     asset_ip = Column(String(50), nullable=True)
     asset_hostname = Column(String(500), nullable=True)
 
@@ -156,6 +157,7 @@ class FindingStaging(Base):
 
     asset_name = Column(String(500), nullable=True)
     asset_type = Column(String(100), nullable=True)
+    cloud_resource_type = Column(Text, nullable=True)
     asset_ip = Column(String(50), nullable=True)
     asset_hostname = Column(String(500), nullable=True)
 

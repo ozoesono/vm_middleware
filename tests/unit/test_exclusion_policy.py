@@ -38,6 +38,21 @@ def policy_for(conditions=None, **overrides):
         ),
         (
             [{"field": "asset_kind", "value": "container"}],
+            {"asset_type": " GENERAL ", "cloud_resource_type": " ContainerImage "},
+            True,
+        ),
+        (
+            [{"field": "asset_kind", "value": "container"}],
+            {"asset_type": "GENERAL", "asset_name": "ghcr.io/team/app:1"},
+            False,
+        ),
+        (
+            [{"field": "asset_kind", "value": "container"}],
+            {"asset_type": "GENERAL", "cloud_resource_type": "CONTAINERREGISTRY"},
+            False,
+        ),
+        (
+            [{"field": "asset_kind", "value": "container"}],
             {"asset_type": None, "asset_name": "ghcr.io/team/app:1"},
             True,
         ),

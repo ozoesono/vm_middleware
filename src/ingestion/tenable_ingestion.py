@@ -176,6 +176,10 @@ def normalise_finding(finding: dict[str, Any], run_id: uuid.UUID) -> FindingStag
 
         asset_name=extra.get("asset_name"),
         asset_type=extra.get("asset_class"),
+        cloud_resource_type=(
+            _optional_text(finding.get("cloud_resource_type"))
+            or _optional_text(extra.get("cloud_resource_type"))
+        ),
         asset_ip=asset_ip,
         asset_hostname=None,
 

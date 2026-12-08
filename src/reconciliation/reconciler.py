@@ -96,7 +96,10 @@ def reconcile(
             apply_policy(session, finding, config)
             _process_missing_finding(finding, config, run_id, stats)
 
-    remediated_findings = session.query(Finding).filter(Finding.state == "REMEDIATED").all()
+    remediated_q = session.query(Finding).filter(Finding.state == "REMEDIATED")
+    if scoped_asset_ids is not None:
+        remediated_q = remediated_q.filter(Finding.tenable_asset_id.in_(list(scoped_asset_ids)))
+    remediated_findings = remediated_q.all()
     for finding in remediated_findings:
         staged = staged_lookup.get(finding.tenable_finding_id)
         if staged is not None:
@@ -204,7 +207,7 @@ def _observe_finding(finding, staged, config, run_id, session):
     for field_name in (
         "title", "cve_id", "cve_ids", "severity", "source", "plugin_id", "solution",
         "source_description", "detection_output",
-        "asset_name", "asset_type", "tenable_asset_id", "asset_ip", "asset_hostname",
+        "asset_name", "asset_type", "cloud_resource_type", "tenable_asset_id", "asset_ip", "asset_hostname",
         "vpr_score", "acr", "aes",
         "epss_score", "exploit_maturity", "cvssv3_score", "tenable_state",
     ):

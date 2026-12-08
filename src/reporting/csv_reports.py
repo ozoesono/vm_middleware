@@ -118,6 +118,7 @@ FINDINGS_COLUMNS = [
     "risk_rating",
     "asset_name",
     "asset_type",
+    "cloud_resource_type",
     "asset_ip",
     "portfolio",
     "service",
@@ -394,6 +395,7 @@ def classify_workstream(
     cve_id: str | None,
     container_patterns: list[str] | None = None,
     asset_type: str | None = None,
+    cloud_resource_type: str | None = None,
 ) -> str:
     """Bucket a finding into a remediation workstream.
 
@@ -404,7 +406,7 @@ def classify_workstream(
     """
     classifier = Classification(container_name_patterns=(
         container_patterns if container_patterns is not None else DEFAULT_CONTAINER_PATTERNS))
-    if classifier.container(asset_type, asset_name):
+    if classifier.container(asset_type, asset_name, cloud_resource_type):
         return WORKSTREAM_CONTAINER
     return WORKSTREAM_HOST_CVE if cve_id else WORKSTREAM_MISCONFIG
 

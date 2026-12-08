@@ -7,12 +7,12 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import desc
+from sqlalchemy import bindparam, desc, func, or_
 
 from src.common.config import AppConfig
 from src.common.db import check_finding_schema, get_session
 from src.common.logging import get_logger, setup_logging
-from src.common.models import FindingStaging, JiraActionQueue, PipelineRun
+from src.common.models import Finding, FindingStaging, JiraActionQueue, PipelineRun
 from src.exclusions.service import filter_untracked_findings
 from src.ingestion.enrichment import (
     apply_asset_tags_enrichment,
@@ -20,7 +20,7 @@ from src.ingestion.enrichment import (
     load_enrichment_from_csv,
 )
 from src.ingestion.nvd_enrichment import enrich_unique_cves_for_run
-from src.ingestion.tagged_assets import fetch_tagged_assets_with_tags
+from src.ingestion.tagged_assets import select_inventory_assets
 from src.ingestion.tenable_client import MockTenableClient, TenableClient
 from src.ingestion.tenable_ingestion import (
     filter_by_asset_ids,
@@ -114,7 +114,14 @@ def _setup_or_resume_run(
             prev_tags = sorted(prev.tag_filter or [])
             cur_tags = sorted(config.tenable.tag_filter or [])
             current_policy = config.exclusions.run_fingerprint()
-            if prev_tags == cur_tags and prev.exclusion_policy_hash in (None, current_policy):
+            stored = prev.asset_ids_for_run
+            has_progress = bool(stored or prev.pages_completed or prev.last_offset)
+            filtered_cursor = isinstance(stored, dict) and stored.get("asset_filter_version") == 1
+            legacy_cursor = (
+                has_progress and not filtered_cursor and config.exclusions.asset_rules(_utcnow())
+            )
+            if (prev_tags == cur_tags and prev.exclusion_policy_hash in (None, current_policy)
+                    and not legacy_cursor):
                 prev.exclusion_policy_hash = current_policy
                 logger.info(
                     "auto_resume_detected_incomplete_run",
@@ -132,7 +139,7 @@ def _setup_or_resume_run(
                 return prev.id, prev.last_offset, True
             else:
                 logger.info(
-                    "incomplete_run_tag_mismatch_starting_fresh",
+                    "incomplete_run_scope_changed_starting_fresh",
                     incomplete_run=str(prev.id),
                     previous_tags=prev_tags,
                     current_tags=cur_tags,
@@ -302,21 +309,51 @@ def _run_streaming(session, config, run_id: uuid.UUID, start_offset: int) -> boo
     Returns True if ingestion completed, False if it aborted early due to
     persistent fetch failures (run stays resumable).
 
-    Two paths:
-      A) tag_filter is set:
-         - Pre-flight: fetch asset_ids for the tag via assets/search (advanced)
-         - Then call findings/search batched by asset_id (server-side filter)
-      B) No tag_filter:
-         - Stream all findings (legacy path)
+    Tagged runs and runs with asset exclusions select eligible Inventory asset IDs
+    before fetching findings. All other runs use the existing full findings cursor.
     """
-    if config.tenable.tag_filter:
+    if (
+        config.tenable.tag_filter or config.exclusions.asset_rules(_utcnow())
+        or session.get(PipelineRun, run_id).asset_ids_for_run
+    ):
         return _run_streaming_by_tagged_assets(session, config, run_id)
-    else:
-        return _run_streaming_all(session, config, run_id, start_offset)
+    return _run_streaming_all(session, config, run_id, start_offset)
+
+
+def _snapshot_assets(session, config, run):
+    """Fix the eligible asset list and its metadata before checkpointing any batches."""
+    eligible, skipped, summary = select_inventory_assets(config, config.tenable.tag_filter or [])
+
+    # Historical findings keep their source state and timestamps. Make the observed asset
+    # metadata available to the existing report, Jira and exclusion-refresh predicates.
+    if skipped:
+        table = Finding.__table__
+        fields = ("asset_type", "cloud_resource_type", "asset_name")
+        updates = {name: func.coalesce(bindparam("new_" + name), table.c[name]) for name in fields}
+        statement = table.update().where(
+            table.c.tenable_asset_id == bindparam("aid"),
+            or_(*(table.c[name].is_distinct_from(value) for name, value in updates.items())),
+        ).values(**updates, exclusion_policy_hash=None)
+        session.execute(statement, [
+            {"aid": a.tenable_asset_id, **{"new_" + name: getattr(a, name) for name in fields}}
+            for a in skipped
+        ])
+    snapshot = {
+        "asset_filter_version": 1,
+        "ids": sorted(a.tenable_asset_id for a in eligible),
+        "tags": {a.tenable_asset_id: a.tags for a in eligible} if config.tenable.tag_filter else {},
+        "resource_types": {a.tenable_asset_id: a.cloud_resource_type for a in eligible
+                           if a.cloud_resource_type},
+        "assets_excluded": len(skipped),
+    }
+    run.asset_ids_for_run = snapshot
+    session.commit()
+    logger.info("asset_prefilter_complete", run_id=str(run.id), **summary)
+    return snapshot
 
 
 def _run_streaming_by_tagged_assets(session, config, run_id: uuid.UUID) -> bool:
-    """Tagged-asset path: fetch asset_ids+tags first, then batched server-side filter.
+    """Fetch findings only for the asset IDs in the run's committed scope.
 
     Returns True if all batches were attempted, False if aborted early.
     """
@@ -339,26 +376,21 @@ def _run_streaming_by_tagged_assets(session, config, run_id: uuid.UUID) -> bool:
         )
     else:
         logger.info("step_2a_fetching_tagged_assets", tags=config.tenable.tag_filter)
-        asset_tags_map = fetch_tagged_assets_with_tags(
-            config=config.tenable,
-            access_key=config.settings.tenable_access_key.get_secret_value(),
-            secret_key=config.settings.tenable_secret_key.get_secret_value(),
-            tag_names=config.tenable.tag_filter,
-        )
-        asset_ids = sorted(asset_tags_map.keys())  # deterministic ordering for resume
-        run.asset_ids_for_run = {"ids": asset_ids, "tags": asset_tags_map}
-        session.commit()
+        stored = _snapshot_assets(session, config, run)
+        asset_ids = stored["ids"]
         start_batch = 0
         logger.info("step_2a_tagged_assets_done", asset_count=len(asset_ids))
-
-    if not asset_ids:
-        logger.warning("no_tagged_assets_found_nothing_to_fetch")
-        return True
 
     batch_size = 500
     total_batches = (len(asset_ids) + batch_size - 1) // batch_size
     run.total_batches = total_batches
     session.commit()
+    if not asset_ids:
+        logger.info("no_eligible_assets_to_fetch", run_id=str(run_id))
+        return True
+
+    resource_types = stored.get("resource_types", {}) if isinstance(stored, dict) else {}
+    filtered_snapshot = isinstance(stored, dict) and stored.get("asset_filter_version") == 1
 
     client = TenableClient(
         config=config.tenable,
@@ -374,6 +406,7 @@ def _run_streaming_by_tagged_assets(session, config, run_id: uuid.UUID) -> bool:
 
         for batch_idx in range(start_batch, total_batches):
             batch = asset_ids[batch_idx * batch_size:(batch_idx + 1) * batch_size]
+            batch_ids = set(batch)
 
             fetched_before_batch = run.findings_fetched or 0
             batch_saved = 0
@@ -404,6 +437,13 @@ def _run_streaming_by_tagged_assets(session, config, run_id: uuid.UUID) -> bool:
 
                 batch_fetched += len(page.findings)
 
+                for finding in page.findings:
+                    aid = finding.get("asset_id")
+                    if filtered_snapshot and aid not in batch_ids:
+                        raise ValueError("Tenable returned a finding outside the requested asset batch")
+                    if aid in resource_types:
+                        finding["cloud_resource_type"] = resource_types[aid]
+
                 saved, skipped, page_failed = _stage_page(
                     session, run_id, page.findings, config=config)
                 batch_saved += saved
@@ -430,7 +470,6 @@ def _run_streaming_by_tagged_assets(session, config, run_id: uuid.UUID) -> bool:
                 if offset >= (batch_total or 0) or len(page.findings) == 0:
                     break
 
-            run = session.query(PipelineRun).filter(PipelineRun.id == run_id).first()
             run.last_batch_idx = batch_idx + 1
             run.pages_completed += 1
             run.findings_fetched = (run.findings_fetched or 0) + batch_fetched

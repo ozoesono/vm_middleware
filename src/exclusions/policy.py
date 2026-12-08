@@ -192,9 +192,12 @@ class Classification(Strict):
             raise ValueError("classification values cannot be empty")
         return values
 
-    def container(self, asset_type, asset_name):
+    def container(self, asset_type, asset_name, cloud_resource_type=None):
         kind = (asset_type or "").strip().lower()
-        if kind in {v.strip().lower() for v in self.container_asset_types}:
+        types = {v.strip().lower() for v in self.container_asset_types}
+        if kind in types or (
+            kind in ("general", "", "unknown") and (cloud_resource_type or "").strip().lower() in types
+        ):
             return True
         # A known host/device type takes precedence over an image-like name.
         return kind in ("", "unknown") and any(
@@ -203,8 +206,11 @@ class Classification(Strict):
 
     def container_sql(self, model):
         kind = func.lower(func.trim(func.coalesce(model.asset_type, "")))
+        resource = func.lower(func.trim(func.coalesce(model.cloud_resource_type, "")))
+        types = [v.strip().lower() for v in self.container_asset_types]
         return or_(
-            kind.in_([v.strip().lower() for v in self.container_asset_types]),
+            kind.in_(types),
+            and_(kind.in_(("general", "", "unknown")), resource.in_(types)),
             and_(
                 kind.in_(["", "unknown"]),
                 or_(
@@ -250,13 +256,23 @@ class ExclusionPolicy(Strict):
         if field == "asset_kind":
             return [
                 "container"
-                if self.classification.container(finding.asset_type, finding.asset_name)
+                if self.classification.container(
+                    finding.asset_type, finding.asset_name, finding.cloud_resource_type
+                )
                 else "other"
             ]
         if field == "cve":
             return list(finding.cve_ids or ([finding.cve_id] if finding.cve_id else []))
         value = getattr(finding, COLUMNS[field], None)
         return [str(value)] if value is not None else []
+
+    def asset_rules(self, now):
+        """Only predicates decidable before any findings or enrichment are available."""
+        fields = {"asset_kind", "asset_type", "asset_id", "asset_name"}
+        return [
+            rule for rule in self.rules if self.enabled and rule.active(now)
+            and all(c.field in fields for c in rule.match.all + rule.match.any)
+        ]
 
     def matching_rules(self, finding, now=None, *, raw_only=False):
         now = now or utcnow()
