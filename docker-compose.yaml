@@ -43,7 +43,7 @@ services:
       # localhost:5435 via .env for the CLI scripts.
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-vm_user}:${POSTGRES_PASSWORD:-vm_local_pass}@postgres:5432/${POSTGRES_DB:-vm_middleware}
       REDIS_URL: redis://redis:6379/0
-      CONFIG_DIR: config
+      CONFIG_DIR: /srv/config
     depends_on:
       postgres:
         condition: service_healthy
@@ -56,8 +56,6 @@ services:
       - path: .env
         required: false
     environment: *app-env
-    volumes:
-      - ./config:/srv/config:ro
     depends_on:
       redis:
         condition: service_healthy
@@ -81,8 +79,6 @@ services:
       - path: .env
         required: false
     environment: *app-env
-    volumes:
-      - ./config:/srv/config:ro
     depends_on:
       redis:
         condition: service_healthy

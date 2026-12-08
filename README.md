@@ -60,27 +60,21 @@ The default is 06:00 UTC. Beat also schedules Jira delivery, NVD backfill and
 housekeeping. Change the timing in [config/schedule.yaml](config/schedule.yaml).
 To stop the stack and keep the PostgreSQL data, run `docker compose down`.
 
-## Run with configuration from the image
+## Deploy configuration changes
 
-By default, Compose mounts the host's `config` directory read-only. If the
-worker gets `Permission denied` on that directory, you can use the configuration
-from the image instead. Build from the checkout containing the configuration
-you intend to deploy, including any local rules and team settings. The worker
-and Beat run as UID 65532 in both modes.
-
-On Linux, set `COMPOSE_FILE=docker-compose.yaml:compose.image-config.yaml` in
-the Compose project's `.env`. Build and check the image before replacing an idle worker.
+Docker copies the checkout's `config` directory into the image at build time.
+After editing rules or team settings, build the worker from that checkout and
+check the rules in the new image.
 
 ```bash
 docker compose build worker
 docker compose run --rm --no-deps worker python /srv/scripts/exclusions.py validate
-docker compose up -d --no-deps --force-recreate worker
 ```
 
-If Beat is already in use, update it with `docker compose up -d --build --no-deps beat`.
-In image mode, rebuild and recreate the services after editing configuration.
-The base exclusions file and the additional rules directory are both optional.
-If you use exclusions, check that validation lists the rule IDs you expect.
+Exclusions are optional. If you use them, check that validation lists your
+expected rule IDs as active. Once the worker is idle, replace it with
+`docker compose up -d --no-deps --force-recreate worker`. If Beat is running,
+update it with `docker compose up -d --build --no-deps beat`.
 
 ## Reports and exclusions
 

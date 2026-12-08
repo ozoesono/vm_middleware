@@ -19,6 +19,7 @@ FROM ${PYTHON_RUNTIME_IMAGE} AS runtime
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
+    CONFIG_DIR=/srv/config \
     PATH="/opt/venv/bin:$PATH"
 
 WORKDIR /srv
@@ -28,6 +29,9 @@ COPY --chown=0:65532 --chmod=u=rwX,g=rX,o= config ./config
 COPY --chown=0:65532 --chmod=u=rwX,g=rX,o= db ./db
 COPY --chown=0:65532 --chmod=u=rwX,g=rX,o= scripts ./scripts
 USER 65532:65532
+
+# Exercise the packaged configuration with the same permissions as the worker.
+RUN ["python", "/srv/scripts/exclusions.py", "validate"]
 
 # Permit Compose to select worker, Beat or Alembic without a shell wrapper.
 ENTRYPOINT []
