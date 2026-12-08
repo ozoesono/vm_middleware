@@ -56,6 +56,7 @@ def benchmark(client, config, tag, limit, offset, rounds):
         ("description+output", base + details),
     ]
     reference_ids = None
+    solution_rows = None
     measurements = {label: [] for label, _ in variants}
     print(f"Sampling up to {limit} findings at offset {offset} across {len(asset_ids)} assets.")
     for index in range(rounds):
@@ -88,6 +89,11 @@ def benchmark(client, config, tag, limit, offset, rounds):
                 for field in details:
                     if extra.get(field, row.get(field)):
                         populated[field] += 1
+                solution = extra.get("finding_solution", row.get("finding_solution"))
+                if isinstance(solution, str) and solution.strip():
+                    populated["finding_solution"] += 1
+            if label == "description+output" and "finding_solution" in fields:
+                solution_rows = populated["finding_solution"]
             measurements[label].append(
                 {
                     "http_s": received - before,
@@ -99,9 +105,13 @@ def benchmark(client, config, tag, limit, offset, rounds):
                 }
             )
 
-    print(
-        f"Compared the same {sum(reference_ids.values())} findings. Medians over {rounds} round(s):"
-    )
+    count = sum(reference_ids.values())
+    if solution_rows is None:
+        print("finding_solution was absent from the configured request fields.")
+    else:
+        print(f"finding_solution on the last description+output request: "
+              f"{solution_rows}/{count} findings ({100 * solution_rows / count:.1f}%)")
+    print(f"Compared the same {count} findings. Medians over {rounds} round(s):")
     print(
         f"{'fields':<19} {'HTTP s':>8} {'parse ms':>9} {'wire KiB':>10} {'JSON KiB':>10}"
         f" {'desc rows':>10} {'output rows':>12}"

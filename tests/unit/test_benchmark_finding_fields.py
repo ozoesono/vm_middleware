@@ -28,7 +28,11 @@ def test_compares_same_page_rotates_order_and_measures_compressed_bodies(capsys)
             if field in fields:
                 extra[field] = "PRIVATE_EVIDENCE" * 100
         fields_seen.append(len(extra))
-        raw = json.dumps({"data": [{"id": "private-id", "extra_properties": extra}]}).encode()
+        raw = json.dumps({"data": [
+            {"id": "private-id", "extra_properties": {**extra, "finding_solution": "PRIVATE_FIX"}},
+            {"id": "empty", "extra_properties": {"finding_solution": "  \n"}},
+            {"id": "missing"},
+        ]}).encode()
         compressed = gzip.compress(raw)
         sizes[len(extra)] = (len(compressed), len(raw))
         return httpx.Response(
@@ -40,6 +44,8 @@ def test_compares_same_page_rotates_order_and_measures_compressed_bodies(capsys)
 
     assert fields_seen == [0, 1, 2, 1, 2, 0, 2, 0, 1]
     output = capsys.readouterr().out
+    assert "finding_solution on the last description+output request: 1/3 findings (33.3%)" in output
+    assert "PRIVATE_FIX" not in output
     assert "PRIVATE_EVIDENCE" not in output and "private-id" not in output
     for n, row in enumerate(output.splitlines()[-3:]):
         wire, decoded = sizes[n]
