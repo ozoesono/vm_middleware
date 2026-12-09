@@ -136,7 +136,96 @@ def test_missing_cloud_property_and_disabled_exclusions(app_config):
     app_config.exclusions.enabled = False
     eligible, skipped, _ = select_inventory_assets(app_config, ["Service-LITE"])
     assert len(eligible) == 2 and not skipped
-    assert catalog.call_count == 1
+    assert catalog.call_count == 2  # default and GENERAL catalogues; disabled run did neither
+
+
+@pytest.mark.parametrize("published_in", ["global", "GENERAL", "neither"])
+@respx.mock
+def test_preview_finds_documented_resource_type_and_keeps_name_hints_separate(
+    app_config, published_in
+):
+    url = app_config.tenable.base_url + "/api/v1/t1/inventory/assets"
+
+    def properties(request):
+        scope = request.url.params.get("asset_classes", "global")
+        fields = [{"key": "resource_id", "readable_name": "Cloud Resource ID"}]
+        if scope == published_in:
+            fields.append({"key": "resource_type", "readable_name": "Resource Type"})
+        return httpx.Response(200, json={"data": fields})
+
+    catalog = respx.get(url + "/properties").mock(side_effect=properties)
+    rows = [
+        {
+            "id": "image",
+            "asset_class": "GENERAL",
+            "extra_properties": {"resource_type": ["CONTAINERIMAGE"]},
+        },
+        {"id": "server", "asset_class": "GENERAL", "resource_type": "INSTANCE"},
+        {"id": "tag", "asset_class": "GENERAL", "name": "ghcr.io/org/app:v2"},
+        {"id": "digest", "asset_class": "GENERAL", "name": "docker.io/a/b@sha256:" + "a" * 64},
+        {
+            "id": "repo",
+            "asset_class": "GENERAL",
+            "name": "arn:aws:ecr:eu-west-2:123456789012:repository/foo",
+        },
+        {
+            "id": "other",
+            "asset_class": "GENERAL",
+            "name": "db-prod",
+            "extra_properties": {
+                "resource_id": "arn:aws:ec2:eu-west-2:123456789012:instance/i-1234"
+            },
+        },
+        {
+            "id": "ambiguous",
+            "asset_class": "GENERAL",
+            "resource_type": ["INSTANCE", "CONTAINERIMAGE"],
+        },
+    ]
+    search = respx.post(url + "/search").mock(
+        return_value=httpx.Response(200, json={"data": rows, "pagination": {"total": len(rows)}})
+    )
+    eligible, skipped, result = select_inventory_assets(app_config, ["Service-LITE"], preview=True)
+    assert catalog.call_count == (1 if published_in == "global" else 2)
+    assert "resource_type" in search.calls.last.request.url.params["extra_properties"].split(",")
+    assert "resource_id" in search.calls.last.request.url.params["extra_properties"].split(",")
+    assert [a.tenable_asset_id for a in skipped] == ["image"] and len(eligible) == 6
+    assert result["general_resource_types"] == {"INSTANCE": 1, "CONTAINERIMAGE": 1}
+    assert result["general_untyped_name_hints"] == {
+        "registry tag reference": 1,
+        "registry digest reference": 1,
+        "AWS ECR repository ARN": 1,
+        "unresolved": 2,
+    }
+    assert result["general_without_cloud_resource_type"] == 5
+    assert result["general_untyped_provider_id_hints"] == {
+        "AWS EC2 instance ARN": 1,
+        "unresolved": 4,
+    }
+
+
+@respx.mock
+def test_unsupported_extra_property_retries_same_scope_and_preserves_unknown_assets(app_config):
+    url = app_config.tenable.base_url + "/api/v1/t1/inventory/assets"
+    respx.get(url + "/properties").mock(return_value=httpx.Response(200, json={"data": []}))
+    route = respx.post(url + "/search").mock(
+        side_effect=[
+            httpx.Response(400),
+            httpx.Response(
+                200,
+                json={
+                    "pagination": {"total": 1},
+                    "data": [{"id": "a", "asset_class": "GENERAL"}],
+                },
+            ),
+        ]
+    )
+    eligible, skipped, result = select_inventory_assets(app_config, ["Service-LITE"], preview=True)
+    first, second = [call.request for call in route.calls]
+    assert first.content == second.content
+    assert second.url.params["extra_properties"] == "asset_id,asset_name,tag_names"
+    assert len(eligible) == 1 and not skipped
+    assert result["general_without_cloud_resource_type"] == 1
 
 
 def test_old_unfiltered_checkpoint_starts_fresh_with_asset_exclusions(

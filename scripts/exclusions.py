@@ -125,7 +125,7 @@ def main():
             }
         elif args.command == "preview-assets":
             tags = args.tag or config.tenable.tag_filter or []
-            _, _, result = select_inventory_assets(config, tags)
+            _, _, result = select_inventory_assets(config, tags, preview=True)
         else:
             init_db(settings.database_url)
             if args.command == "apply":
