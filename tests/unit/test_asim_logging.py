@@ -18,11 +18,15 @@ def event(op, level=logging.INFO, **fields):
     return json.loads(line)
 
 
-def test_audit_contract_preserves_batch_context(monkeypatch):
-    monkeypatch.setenv("ASIM_EVENT_VENDOR", "Test publisher")
+@pytest.mark.parametrize("vendor,expected", [(None, "BIST"), ("Test publisher", "Test publisher")])
+def test_audit_contract_preserves_batch_context(monkeypatch, vendor, expected):
+    if vendor is None:
+        monkeypatch.delenv("ASIM_EVENT_VENDOR", raising=False)
+    else:
+        monkeypatch.setenv("ASIM_EVENT_VENDOR", vendor)
     entry = event("batch_committed", run_id="run-1", progress_pct=13.5, fetched_total=10000)
     assert entry["EventSchema"] == "AuditEvent" and entry["EventSchemaVersion"] == "1.0.0"
-    assert entry["EventVendor"] == "Test publisher" and entry["EventProduct"] == "VM Middleware"
+    assert entry["EventVendor"] == expected and entry["EventProduct"] == "Tenable Orchestrator"
     assert entry["Dvc"] and entry["EventCount"] == 1
     assert entry["Operation"] == entry["EventOriginalType"] == "batch_committed"
     assert entry["EventType"] == "Set" and entry["EventResult"] == "Success"

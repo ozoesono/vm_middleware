@@ -157,7 +157,7 @@ class AuditEventFormatter(logging.Formatter):
     def __init__(self):
         super().__init__()
         self.hostname = socket.gethostname()
-        self.vendor = os.environ.get("ASIM_EVENT_VENDOR", "").strip() or "Custom"
+        self.vendor = os.environ.get("ASIM_EVENT_VENDOR", "").strip() or "BIST"
 
     def format(self, record):
         timestamp = _utc(datetime.fromtimestamp(record.created, timezone.utc))
@@ -203,7 +203,7 @@ class AuditEventFormatter(logging.Formatter):
             "EventSchemaVersion": "1.0.0",
             "EventCount": 1,
             "EventVendor": self.vendor,
-            "EventProduct": "VM Middleware",
+            "EventProduct": "Tenable Orchestrator",
             "Dvc": self.hostname,
             "DvcHostname": self.hostname.split(".", 1)[0],
             "Operation": operation,
