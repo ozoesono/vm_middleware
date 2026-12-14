@@ -5,13 +5,15 @@ checkpoints progress, and resumes from the last successful page on restart.
 from __future__ import annotations
 
 import uuid
+from contextlib import ExitStack
 from datetime import datetime, timezone
 
 from sqlalchemy import bindparam, desc, func, or_
+from structlog.contextvars import bound_contextvars
 
 from src.common.config import AppConfig
 from src.common.db import check_finding_schema, get_session
-from src.common.logging import get_logger, setup_logging
+from src.common.logging import asim_enabled, get_logger, setup_logging
 from src.common.models import Finding, FindingStaging, JiraActionQueue, PipelineRun
 from src.exclusions.service import filter_untracked_findings
 from src.ingestion.enrichment import (
@@ -190,12 +192,14 @@ def run_pipeline(
     """
     setup_logging(config.settings.log_level)
 
-    with get_session() as session:
+    with get_session() as session, ExitStack() as log_context:
         check_finding_schema(session)
         run_id, start_offset, is_resume = _setup_or_resume_run(
             session, config, start_fresh, trigger
         )
         session.commit()
+        if asim_enabled():
+            log_context.enter_context(bound_contextvars(run_id=str(run_id)))
 
         logger.info(
             "pipeline_start",
@@ -616,7 +620,20 @@ def _run_mock(session, config, run_id: uuid.UUID, fixture_path: str) -> None:
 
 
 def _print_summary(run: PipelineRun) -> None:
-    """Print a human-readable pipeline run summary."""
+    """Emit one audit event or the legacy console summary."""
+    if asim_enabled():
+        counters = (
+            "pages_completed", "pages_failed", "last_offset", "last_batch_idx",
+            "findings_fetched", "findings_skipped", "findings_excluded", "total_findings_expected",
+            "findings_new", "findings_updated", "findings_remediated", "findings_recurred",
+            "findings_stale", "jira_tickets_created", "jira_tickets_updated", "jira_tickets_closed",
+        )
+        log = logger.info if run.status == "SUCCESS" else logger.warning
+        log("pipeline_summary", run_id=str(run.id), status=run.status,
+            started_at=run.started_at, completed_at=run.completed_at,
+            **{field: getattr(run, field) for field in counters})
+        return
+
     duration = ""
     if run.completed_at and run.started_at:
         delta = run.completed_at - run.started_at

@@ -35,4 +35,4 @@ RUN ["python", "/srv/scripts/exclusions.py", "validate"]
 
 # Permit Compose to select worker, Beat or Alembic without a shell wrapper.
 ENTRYPOINT []
-CMD ["python", "-m", "celery", "-A", "src.celery_app:celery_app", "worker", "--loglevel=info"]
+CMD ["python", "-m", "celery", "--quiet", "-A", "src.celery_app:celery_app", "worker", "--loglevel=info"]

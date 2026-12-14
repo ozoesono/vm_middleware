@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from sqlalchemy import not_, or_
 
 from src.common.config import AppConfig, AppSettings
+from src.common.logging import setup_logging
 from src.common.db import get_session, init_db
 from src.common.models import ExclusionAudit, Finding, PipelineRun
 from src.exclusions.policy import utcnow
@@ -105,6 +106,7 @@ def main():
     args = parser.parse_args()
     try:
         settings = AppSettings(**({"config_dir": args.config_dir} if args.config_dir else {}))
+        setup_logging(settings.log_level)
         config = AppConfig(settings)
         if hasattr(args, "limit") and not 1 <= args.limit <= 1000:
             raise ValueError("limit must be between 1 and 1000")

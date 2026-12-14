@@ -30,6 +30,7 @@ project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
 
 from src.common.config import AppConfig, AppSettings
+from src.common.logging import setup_logging
 from src.common.db import get_session, init_db
 from src.reporting import csv_reports
 
@@ -78,6 +79,7 @@ def main():
             filters[key] = val
 
     settings = AppSettings()
+    setup_logging(settings.log_level)
     config = AppConfig(settings=settings)
     if args.include_excluded:
         filters["include_excluded"] = True

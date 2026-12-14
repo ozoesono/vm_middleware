@@ -15,10 +15,13 @@ CLI scripts and the workers share one code path.
 
 from __future__ import annotations
 
-from celery import Celery
+from celery import Celery, signals
 from celery.schedules import crontab
+from celery.utils.log import get_multiprocessing_logger
 
+from src.common.asim import AuditEventFormatter
 from src.common.config import AppConfig, get_config
+from src.common.logging import asim_enabled, setup_logging
 
 
 def _crontab(expr: str) -> crontab:
@@ -65,6 +68,18 @@ def _build_beat_schedule(config: AppConfig) -> dict:
 
 _config = get_config()
 
+
+@signals.after_setup_logger.connect
+@signals.after_setup_task_logger.connect
+def configure_celery_logs(logger, **kwargs):
+    if asim_enabled():
+        formatter = AuditEventFormatter()
+        for target in (logger, get_multiprocessing_logger()):
+            for handler in target.handlers:
+                handler.setFormatter(formatter)
+        setup_logging(_config.settings.log_level)
+
+
 celery_app = Celery(
     "vm_middleware",
     broker=_config.settings.redis_url,
@@ -73,6 +88,7 @@ celery_app = Celery(
 )
 
 celery_app.conf.update(
+    worker_redirect_stdouts=not asim_enabled(),
     timezone=_config.schedule.timezone,
     task_track_started=True,
     task_acks_late=True,

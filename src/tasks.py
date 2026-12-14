@@ -43,6 +43,7 @@ def sync_jira_task() -> dict:
 def refresh_exclusions_task() -> dict:
     """Apply edited rules and expiry even when Jira delivery is disabled."""
     config = AppConfig()
+    setup_logging(config.settings.log_level)
     with get_session() as session:
         return refresh_exclusions(session, config)
 

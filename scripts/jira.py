@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.common.config import AppConfig, AppSettings
+from src.common.logging import setup_logging
 from src.common.db import get_engine, get_session, init_db
 from src.common.models import Finding
 from src.integration.jira_client import JiraClient, JiraError
@@ -53,6 +54,7 @@ def main():
     args = parser.parse_args()
     try:
         settings = AppSettings(**({"config_dir": args.config_dir} if args.config_dir else {}))
+        setup_logging(settings.log_level)
         config = AppConfig(settings)
         validate_rollout(config)
         if args.command == "validate":
